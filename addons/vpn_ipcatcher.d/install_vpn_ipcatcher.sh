@@ -1,6 +1,6 @@
 #!/bin/sh
 # install_vpn_ipcatcher.sh - safe installer/repair script for vpn_ipcatcher WebGUI setup
-# Version: 2.10.9
+# Version: 2.10.10
 set -e
 PATH="/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
@@ -145,8 +145,8 @@ EOS
 
 # BEGIN vpn_ipcatcher startup
 # Mount WebGUI page and keep status/watchdog active after reboot.
-/jffs/addons/vpn_ipcatcher.d/vpn_ipcatcher_webui.sh mount >/dev/null 2>&1
 /jffs/addons/vpn_ipcatcher.d/vpn_ipcatcher_webui.sh cron >/dev/null 2>&1
+/jffs/addons/vpn_ipcatcher.d/vpn_ipcatcher_webui.sh mount >/tmp/vpn_ipcatcher_webui_mount.out 2>&1
 cru d vpn_ipcatcher_watchdog >/dev/null 2>&1
 cru a vpn_ipcatcher_watchdog "* * * * * /jffs/scripts/vpn_ipcatcher_watchdog.sh" >/dev/null 2>&1
 # Start engine at boot. If already running, this does nothing harmful.

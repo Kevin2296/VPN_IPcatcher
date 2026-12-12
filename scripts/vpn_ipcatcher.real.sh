@@ -1,7 +1,7 @@
 #!/bin/sh
 # vpn_ipcatcher.sh - ASUS Merlin / amtm menu edition
 # Built from the previously working engine, with menu controls and safer process handling.
-# Version: 2.10.9
+# Version: 2.10.10
 
 CONF="/jffs/scripts/vpn_ipcatcher.conf"
 CACHE_DIR="/tmp/vpn_ipcatcher"
@@ -642,7 +642,7 @@ restore_final_set(){
     [ "$r_left" -le "$FINAL_TIMEOUT" ] || r_left="$FINAL_TIMEOUT"
     if $IPSET test "$IPSET_NAME" "$r_ip" >/dev/null 2>&1; then present=$((present+1)); continue; fi
     r_src="$(comment_source_ip "$r_comment")"
-    if [ -n "$r_src" ] && source_is_fixed "$r_src"; then skipped=$((skipped+1)); continue; fi
+    if [ -n "$r_src" ] && { source_is_fixed "$r_src" || director_pair_matches "$r_src" "$r_ip"; }; then skipped=$((skipped+1)); continue; fi
     if should_skip_service_ip restore "$r_ip" "$r_comment"; then skipped=$((skipped+1)); continue; fi
     if [ -r "$restore_snapshot" ] && destination_snapshot_is_idle "$r_ip" "$restore_snapshot"; then
       $IPSET add "$IPSET_NAME" "$r_ip" -exist timeout "$r_left" comment "$r_comment" >/dev/null 2>&1 && restored=$((restored+1))
@@ -1395,6 +1395,42 @@ ipset_names(){
   $IPSET list -t 2>/dev/null | $AWK '$1=="Name:" {print $2}'
 }
 
+# Shared by capture, restore and the single conntrack pass for byte promotion.
+# Use integer division, including on BusyBox awk without math extensions.
+director_awk='
+  function ipv4_number(ip, a) {
+    if (split(ip, a, /[.]/) != 4) return -1
+    return ((a[1]*256+a[2])*256+a[3])*256+a[4]
+  }
+  function in_network(ip, net, parts, block, i) {
+    if (index(net,"/") == 0) return ip == net
+    split(net, parts, "/")
+    block=1
+    for (i=parts[2]; i<32; i++) block*=2
+    return ipv4_number(ip)>=0 && int(ipv4_number(ip)/block)==int(ipv4_number(parts[1])/block)
+  }
+  BEGIN {
+    while ((getline rule < rules) > 0) {
+      split(rule, fields, " ")
+      if (fields[1]=="src") devices[++nd]=fields[2]
+      if (fields[1]=="pair") { localnet[++np]=fields[2]; remotenet[np]=fields[3] }
+    }
+    close(rules)
+  }
+  function director_fixed(client, remote, i) {
+    for (i=1; i<=nd; i++) if (in_network(client, devices[i])) return 1
+    for (i=1; i<=np; i++)
+      if (in_network(client, localnet[i]) && in_network(remote, remotenet[i])) return 1
+    return 0
+  }
+'
+
+director_pair_matches(){
+  [ -s "$CACHE_DIR/fixed_director" ] || return 1
+  $AWK -v rules="$CACHE_DIR/fixed_director" -v client="$1" -v remote="$2" \
+    "$director_awk"' BEGIN { exit !director_fixed(client,remote) }'
+}
+
 vpndirector_rules_text(){
   if [ -r "$VPNDIRECTOR_RULES" ]; then
     cat "$VPNDIRECTOR_RULES" 2>/dev/null
@@ -1403,7 +1439,8 @@ vpndirector_rules_text(){
   fi
 }
 
-# Prints "dst <ip|cidr>" for rules with a remote address and "src <ip|cidr>"
+# Keep source + destination pairs together. Only unrestricted destinations
+# become global exclusions. Print "src <ip|cidr>"
 # for device-wide rules (local address, no remote). Disabled rules are
 # ignored; WAN rules count too, they are an explicit routing decision.
 # Format per rule: <enable>description>localIP>remoteIP>interface
@@ -1427,7 +1464,13 @@ vpndirector_fixed_entries(){
       if (n < 4 || f[1] != "1") next
       local = f[3]; remote = f[4]
       if (remote == "0.0.0.0/0" || remote == "0.0.0.0") remote = ""
-      if (remote != "") { if (valid(remote)) print "dst", remote; next }
+      if (local == "0.0.0.0/0" || local == "0.0.0.0") local = ""
+      if (remote != "") {
+        if (!valid(remote)) next
+        if (local == "") print "dst", remote
+        else if (valid(local)) print "pair", local, remote
+        next
+      }
       if (local != "" && valid(local)) print "src", local
     }'
 }
@@ -1486,6 +1529,7 @@ refresh_fixed_routes(){
   if [ "${1:-auto}" != force ] && [ -n "$fixed_sig" ] &&
      [ "$fixed_sig" = "$(cat "$CACHE_FIXED_SIG" 2>/dev/null)" ] &&
      $IPSET list "$FIXED_DST_SET" >/dev/null 2>&1 &&
+     [ -f "$CACHE_DIR/fixed_director" ] &&
      $IPSET list "$FIXED_SRC_SET" >/dev/null 2>&1; then
     return 0
   fi
@@ -1514,6 +1558,7 @@ refresh_fixed_routes(){
   LC_ALL=C sort -u "$fixed_work/domains" > "$fixed_work/domains.sorted"
   mv -f "$fixed_work/domains.sorted" "$CACHE_FIXED_DOMAINS" || fixed_rc=1
   mv -f "$fixed_work/sets" "$CACHE_FIXED_SETS" || fixed_rc=1
+  mv -f "$fixed_work/director" "$CACHE_DIR/fixed_director" || fixed_rc=1
   if [ "$fixed_rc" = 0 ]; then
     printf '%s\n' "$fixed_sig" > "$CACHE_FIXED_SIG"
     FIXED_ROUTES_CHANGED=1
@@ -2189,6 +2234,7 @@ flow_scan_candidates(){
     [ -n "$ip" ] || continue
     valid_ipv4 "$ip" || continue
     source_is_fixed "$src" && continue
+    director_pair_matches "$src" "$ip" && continue
     ip_is_excluded "$ip" && continue
     if ip_excluded_by_reverse_dns "$ip"; then
       log "Skip reverse-DNS excluded flow IP: $ip"
@@ -2216,7 +2262,8 @@ promote_candidates(){
   if [ "$mode" = bytes ]; then
     mkdir -p "$CACHE_DIR" 2>/dev/null
     promote_totals="$(make_temp_file "$CACHE_DIR/promote-totals")" || return 0
-    $CT -L 2>/dev/null | $AWK -v sources="$SOURCE_IPS" -v ports="$PORTS" '
+    $CT -L 2>/dev/null | $AWK -v sources="$SOURCE_IPS" -v ports="$PORTS" \
+      -v rules="$CACHE_DIR/fixed_director" "$director_awk"'
       BEGIN { n = split(sources, s, " "); for (i = 1; i <= n; i++) if (s[i] != "") allowed[s[i]] = 1
               n = split(ports, p, ","); for (i = 1; i <= n; i++) portok[p[i]] = 1 }
       /^(tcp|udp)/ {
@@ -2227,7 +2274,7 @@ promote_candidates(){
           if ($i ~ /^dport=/ && port == "") { port = $i; sub(/^dport=/, "", port) }
           if ($i ~ /^bytes=/) { b = $i; sub(/^bytes=/, "", b); bytes += b }
         }
-        if (dst != "" && (sources == "" || src in allowed) && port in portok) sum[dst] += bytes
+        if (dst != "" && (sources == "" || src in allowed) && port in portok && !director_fixed(src,dst)) sum[dst] += bytes
       }
       END { for (d in sum) printf "%s %.0f\n", d, sum[d] }' > "$promote_totals"
   fi
@@ -2353,6 +2400,7 @@ handle_capture_finding(){
   case "$kind" in
     ip)
       valid_ipv4 "$value" || return 0
+      director_pair_matches "$client" "$value" && return 0
       learn_ip "$value" "http-location"
       ;;
     dom)
@@ -2365,7 +2413,10 @@ handle_capture_finding(){
       fi
       ips="$(resolve_once "$dom_lc")"
       [ -n "$ips" ] || return 0
-      for ip in $ips; do learn_ip "$ip" "$dom_lc"; done
+      for ip in $ips; do
+        director_pair_matches "$client" "$ip" && continue
+        learn_ip "$ip" "$dom_lc"
+      done
       ;;
   esac
 }

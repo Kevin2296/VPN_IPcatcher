@@ -1,6 +1,6 @@
 #!/bin/sh
 # vpn_ipcatcher WebUI helper for Asuswrt-Merlin Addons API
-# Version: 2.10.9
+# Version: 2.10.10
 PATH="/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 
@@ -734,6 +734,7 @@ menu_apply(){
   awk -v page="$page" '
     BEGIN { inaddons=0; inserted=0 }
     /tabName: "vpn_ipcatcher"/ { next }
+    /menuName:/ { inaddons=0 }
     /menuName: "Addons"/ { inaddons=1 }
     inaddons && inserted==0 && /tabName: "__INHERIT__"/ {
       print "{url: \"" page "\", tabName: \"vpn_ipcatcher\"},"
@@ -777,7 +778,30 @@ menu_apply(){
   fi
 }
 
-mount_webui(){
+webui_menu_page(){
+  sed -n 's/.*{url: "\(user[0-9][0-9]*\.asp\)", tabName: "vpn_ipcatcher"}.*/\1/p' "$1" 2>/dev/null | head -n 1
+}
+
+ensure_webui(){
+  [ -s "$ASP_SRC" ] || return 0
+  grep -q 'menuName: "Addons"' "$TMP_MENU_TREE" 2>/dev/null || return 0
+  active_page="$(webui_menu_page "$MENU_TREE")"
+  if [ -n "$active_page" ] && [ "$active_page" = "$(webui_menu_page "$TMP_MENU_TREE")" ] &&
+      [ -s "/www/user/$active_page" ] &&
+      grep -Fxq "$ADDON_NAME" "/www/user/${active_page%.asp}.title" 2>/dev/null; then
+    return 0
+  fi
+  mount_webui
+}
+
+mount_webui() (
+  PUBLISH_LOCK="/tmp/vpn_ipcatcher_webui_mount.lock"
+  publish_lock_acquire || exit $?
+  trap 'publish_lock_release' EXIT
+  register_webui
+)
+
+register_webui(){
   # Also repair an old event block when upgrading through a pre-2.9 updater.
   if [ -f "$ADDON_DIR/install_vpn_ipcatcher.sh" ] && ! grep -q 'vipcD\*|vipcE' /jffs/scripts/service-event 2>/dev/null; then
     sh "$ADDON_DIR/install_vpn_ipcatcher.sh" hooks || return 1
@@ -810,7 +834,7 @@ mount_webui(){
   mkdir -p /www/user 2>/dev/null
 
   # Hergebruik bestaande pagina als vpn_ipcatcher al in menuTree staat.
-  page="$(sed -n 's/.*{url: "\(user[0-9][0-9]*\.asp\)", tabName: "vpn_ipcatcher"}.*/\1/p' "$TMP_MENU_TREE" 2>/dev/null | head -n 1)"
+  page="$(webui_menu_page "$TMP_MENU_TREE")"
 
   if [ -z "$page" ]; then
     if type am_get_webui_page >/dev/null 2>&1; then
@@ -861,6 +885,10 @@ mount_webui(){
     *) say "[ERROR] Ongeldige WebUI-pagina ontvangen: $page"; log "Invalid WebUI page: $page"; return 5 ;;
   esac
 
+  if [ -s "/www/user/$page" ] && ! grep -qi 'vpn_ipcatcher' "/www/user/$page"; then
+    log "WebUI slot $page belongs to another addon"
+    return 5
+  fi
   cp -f "$ASP_SRC" "/www/user/$page" || { say "[ERROR] Kopiëren naar /www/user/$page mislukt."; return 5; }
   sed -i "s#__VPNIPC_PAGE__#$page#g" "/www/user/$page" 2>/dev/null
   echo "$ADDON_NAME" > "/www/user/$(echo "$page" | cut -f1 -d'.').title" 2>/dev/null
@@ -874,7 +902,7 @@ mount_webui(){
 
   menu_apply "$page" "$bak" || return 5
 
-  publish_status
+  [ "$(webui_menu_page "$MENU_TREE")" = "$page" ] || return 5
   say "[OK] vpn_ipcatcher veilig toegevoegd onder bestaande Addons via /user/$page"
   say "[OK] Controle: grep -n 'menuName: \"Addons\"\|vpn_ipcatcher' /tmp/menuTree.js"
   log "Mounted vpn_ipcatcher safely under Addons as /user/$page"
@@ -883,7 +911,7 @@ mount_webui(){
 install_cron(){
   [ -n "$CRU" ] || return 0
   $CRU d "$CRON_ID" >/dev/null 2>&1
-  $CRU a "$CRON_ID" "*/1 * * * * $ADDON_DIR/vpn_ipcatcher_webui.sh publish" >/dev/null 2>&1
+  $CRU a "$CRON_ID" "*/1 * * * * $ADDON_DIR/vpn_ipcatcher_webui.sh refresh" >/dev/null 2>&1
 }
 
 read_setting(){
@@ -1377,8 +1405,12 @@ case "$1" in
     echo "--- destination_names_json: $(destination_names_json "$dbg_ip" "")"
     echo "--- in statusbestand: $(grep -o '"destination_names":{[^}]*}\{0,1\}' "$STATUS_JSON" 2>/dev/null | head -c 300 || echo 'geen destination_names')"
     ;;
-  mount) mount_webui ;;
+  mount) mount_webui || exit $?; publish_status || : ;;
   cron) install_cron ;;
+  refresh)
+    ensure_webui >/dev/null 2>&1 || log "Automatic WebUI repair failed ($?)"
+    publish_status
+    ;;
   publish|status) publish_status ;;
   action)
     shift
@@ -1388,5 +1420,5 @@ case "$1" in
     exit "$rc"
     ;;
   service_event) shift; service_event "$@" ;;
-  *) echo "Usage: $0 {mount|cron|publish|action <name>|service_event <type> <event>}" ;;
+  *) echo "Usage: $0 {mount|cron|refresh|publish|action <name>|service_event <type> <event>}" ;;
 esac

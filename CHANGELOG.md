@@ -1,5 +1,12 @@
 # Wijzigingen
 
+## 2.10.10 — VPN Director, amtm en automatisch menuherstel
+
+- Alle apparaten blijven zichtbaar bij de standaardinstelling. De Catcher slaat bij het leren van IP-adressen verkeer over dat onder VPN Director valt. Regels met zowel een bron als een bestemming gelden alleen voor die combinatie. Verkeer van volledig gerouteerde apparaten telt niet meer mee voor de bytedrempel.
+- De bestaande statustaak controleert elke minuut de Merlin-tab en herstelt een ontbrekende pagina zodra het Addons-menu beschikbaar is.
+- De registratie herkent de acht persoonlijke scriptplaatsen in amtm 7.4 en ondersteunt oudere menu's met vier plaatsen.
+- De uiteindelijke route bij een gedeeld server-IP hangt af van de volgorde van de routerregels. Controleer die op het apparaat.
+
 ## 2.10.9 — WebUI-tab blijft zichtbaar na een update
 
 - **Tab verdween na een update:** bij het opnieuw inschrijven verving IP Catcher `/tmp/menuTree.js` (`sed -i` en `mv`). De bind-mount op `/www/require/modules/menuTree.js` bleef daarna het oude bestand tonen, dus zonder IP Catcher, tot de volgende herstart. Het menu wordt nu in één keer en in hetzelfde bestand bijgewerkt (`cat >`), en alleen als er echt iets verandert.
