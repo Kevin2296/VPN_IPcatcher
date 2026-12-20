@@ -728,7 +728,12 @@ function parseIpsetDump(txt){
 function parseFlows(txt){
   txt=splitCompactLines(txt); var lines=txt.split('\n').map(function(x){return x.trim()}).filter(Boolean);
   if(lines.length && /^Bytes\s+Source/.test(lines[0])) lines.shift();
-  return lines.map(function(line){var m=line.match(/^(\d+)\s+([0-9.]+)\s+([0-9.]+)\s+(\d+)\s+(yes|no)\s+(yes|no)\s+(.*)$/); return m?{bytes:m[1],src:m[2],dst:m[3],port:m[4],cand:m[5],final:m[6],hint:m[7]}:{raw:line};});
+  return lines.map(function(line){
+    var m=line.match(/^(\d+)\s+([0-9.]+)\s+([0-9.]+)\s+(\d+)\s+(yes|no)\s+(yes|no)\s+(\S+)(?:\s+(unknown|(?:wan|vpn):[\w.-]+)\s+(tcp|udp)\s+(\d+|-))?$/);
+    if(!m) return {raw:line};
+    var path=(m[8]||'unknown').split(':');
+    return {bytes:m[1],src:m[2],dst:m[3],port:m[4],cand:m[5],final:m[6],hint:m[7],route:path[0],iface:path[1]||'',proto:m[9]||'',sport:m[10]||''};
+  });
 }
 function parseResolved(txt){
   txt=decodeText(txt); var rows=[], re=/(\d{1,3}(?:\.\d{1,3}){3})\s+([^\s]+)/g, m;
@@ -878,10 +883,11 @@ function chooseDiagnosticDevice(){
 }
 function filterLiveRows(rows){
   var query=(byId('liveSearch').value||'').trim().toLowerCase();
-  var source=byId('flowSource').value, port=byId('flowPort').value, state=byId('flowState').value;
+  var source=byId('flowSource').value, port=byId('flowPort').value, state=byId('flowState').value, route=byId('flowRoute').value;
   var filtered=rows.filter(function(r){
     if(query && Object.keys(r).map(function(k){return String(r[k]);}).join(' ').toLowerCase().indexOf(query)<0) return false;
     if(currentTab!=='flows') return true;
+    if(route && r.route!==route) return false;
     if(source && r.src!==source) return false;
     if(port && r.port!==port) return false;
     if(state==='final') return r.final==='yes';
@@ -904,7 +910,7 @@ function updateFlowOptions(id,values){
   el.value=selected;
 }
 function clearLiveFilters(){
-  ['liveSearch','flowSource','flowPort','flowState'].forEach(function(id){byId(id).value='';});
+  ['liveSearch','flowSource','flowPort','flowState','flowRoute'].forEach(function(id){byId(id).value='';});
   renderLiveTab();
 }
 function formatFlowBytes(bytes){
@@ -945,8 +951,8 @@ function renderLiveTab(){
     var flows=parseFlows(txt);
     updateFlowOptions('flowSource',flows.map(function(r){return r.src;}));
     updateFlowOptions('flowPort',flows.map(function(r){return r.port;}));
-    var rows=filterLiveRows(flows).map(function(r){return r.raw?'<td colspan="7" class="mono">'+escapeHtml(r.raw)+'</td>':'<td class="mono" title="'+escapeHtml(r.bytes)+' B">'+escapeHtml(formatFlowBytes(r.bytes))+'</td>'+sourceCell(r.src)+destinationCell(r.dst)+td(r.port,'mono')+td(r.cand)+td(r.final)+flowStateCell(r);});
-    html=renderTable([t('trafficVolume'),t('source'),t('destination'),t('port'),t('cand'),t('final'),t('flowStatus')], rows);
+    var rows=filterLiveRows(flows).map(function(r){return r.raw?'<td colspan="8" class="mono">'+escapeHtml(r.raw)+'</td>':'<td class="mono" title="'+escapeHtml(r.bytes)+' B">'+escapeHtml(formatFlowBytes(r.bytes))+'</td>'+sourceCell(r.src)+destinationCell(r.dst)+flowPortCell(r)+flowRouteCell(r)+td(r.cand)+td(r.final)+flowStateCell(r);});
+    html='<div class="muted">'+escapeHtml(t('routeNote'))+'</div>'+renderTable([t('trafficVolume'),t('source'),t('destination'),t('port'),t('flowPath'),t('cand'),t('final'),t('flowStatus')], rows);
   } else if(currentTab==='log'){
     var rows=filterLiveRows(parseLog(txt)).map(function(r){return td(r.ts,'mono')+td(r.msg);});
     html=renderTable([t('timestamp'),t('message')], rows);
@@ -995,13 +1001,14 @@ Object.assign(VPNIPC_I18N.nl,{
   chooseDevices:'IPTV-apparaten kiezen', devicePickerClear:'Alle apparaten', devicePickerEmpty:'Geen online apparaten gevonden.', devicePickerOffline:'niet online',
   devicePickerSelected:'{count} apparaat/apparaten gekozen - sla daarna op', devicePickerChanged:'Bron-apparaten aangepast - vergeet Opslaan + herstarten niet',
   amtmAutoUpdate:'Automatische updates via amtm:', advancedDanger:'Geavanceerd (overschrijft instellingen)',
-  flowStatus:'Status', filterWaiting:'Wachtlijst', filterFixed:'Vaste route', filterRouter:'Router / lokaal',
-  flow_final:'via VPN', flow_waiting:'wacht op einde stream', flow_candidate:'in beoordeling', flow_watch:'via WAN',
+  flowPath:'Route', pathUnknown:'Onbekend', pathShared:'gedeeld IP', routeNote:'De 30 grootste verbindingen. Route geschat op basis van het NAT-retouradres. Bij een gedeeld VPN-adres is de tunnel onbekend. Lijststatus geldt voor de bestemming.',
+  flowStatus:'Lijststatus', filterWaiting:'Wachtlijst', filterFixed:'Vaste route', filterRouter:'Router / lokaal',
+  flow_final:'definitief', flow_waiting:'wacht op einde stream', flow_candidate:'in beoordeling', flow_watch:'nog niet geleerd',
   flow_fixed_route:'vaste route', flow_fixed_device:'vast apparaat', flow_excluded_range:'uitgesloten', flow_router:'router zelf', flow_local:'lokaal',
   flow_final_help:'Bestemming staat in de VPN-lijst.', flow_waiting_help:'Klaar voor de VPN; wisselt pas als deze verbinding stopt, zodat de stream niet hapert.',
-  flow_candidate_help:'Wordt beoordeeld; gaat naar de VPN als het genoeg verkeer blijft geven.', flow_watch_help:'Niet geleerd; loopt via WAN.',
+  flow_candidate_help:'Wordt beoordeeld; gaat naar de VPN als het genoeg verkeer blijft geven.', flow_watch_help:'Niet geleerd.',
   flow_fixed_route_help:'Al geregeld door VPN Director of een andere VPN Routing-policy; wordt niet geleerd.', flow_fixed_device_help:'Dit apparaat wordt volledig door VPN Director gerouteerd.',
-  flow_excluded_range_help:'Valt onder je uitsluitingen; blijft via WAN.', flow_router_help:'Verkeer van de router zelf (updates, Skynet, AdGuardHome); wordt nooit geleerd.', flow_local_help:'Bestemming in je eigen netwerk.',
+  flow_excluded_range_help:'Valt onder je uitsluitingen.', flow_router_help:'Verkeer van de router zelf (updates, Skynet, AdGuardHome); wordt nooit geleerd.', flow_local_help:'Bestemming in je eigen netwerk.',
   presetPartHint:'Niet alle domeinen staan aan (bijv. nieuw toegevoegd na een update). Vink aan om alles uit te sluiten.',
   defaultValue:'Standaard', yourValue:'Jouw waarde',
   destName:'Naam', learnedHow:'Hoe geleerd', nameUnknown:'onbekend',
@@ -1019,13 +1026,14 @@ Object.assign(VPNIPC_I18N.en,{
   chooseDevices:'Choose IPTV devices', devicePickerClear:'All devices', devicePickerEmpty:'No online devices found.', devicePickerOffline:'offline',
   devicePickerSelected:'{count} device(s) selected - save afterwards', devicePickerChanged:'Source devices changed - remember Save + restart',
   amtmAutoUpdate:'Automatic updates via amtm:', advancedDanger:'Advanced (overwrites settings)',
-  flowStatus:'Status', filterWaiting:'Waiting', filterFixed:'Fixed route', filterRouter:'Router / local',
-  flow_final:'via VPN', flow_waiting:'waits for stream end', flow_candidate:'under review', flow_watch:'via WAN',
+  flowPath:'Route', pathUnknown:'Unknown', pathShared:'shared IP', routeNote:'Top 30 connections by volume. Route inferred from the NAT reply address. A shared VPN address leaves the tunnel uncertain. List status applies to the destination.',
+  flowStatus:'List status', filterWaiting:'Waiting', filterFixed:'Fixed route', filterRouter:'Router / local',
+  flow_final:'final', flow_waiting:'waits for stream end', flow_candidate:'under review', flow_watch:'not learned',
   flow_fixed_route:'fixed route', flow_fixed_device:'fixed device', flow_excluded_range:'excluded', flow_router:'router itself', flow_local:'local',
   flow_final_help:'Destination is in the VPN list.', flow_waiting_help:'Ready for the VPN; switches only when this connection ends so the stream does not stall.',
-  flow_candidate_help:'Under review; moves to the VPN if it keeps carrying enough traffic.', flow_watch_help:'Not learned; uses the WAN.',
+  flow_candidate_help:'Under review; moves to the VPN if it keeps carrying enough traffic.', flow_watch_help:'Not learned.',
   flow_fixed_route_help:'Already handled by VPN Director or another VPN Routing policy; not learned.', flow_fixed_device_help:'This device is routed completely by VPN Director.',
-  flow_excluded_range_help:'Matches your exclusions; stays on the WAN.', flow_router_help:'Traffic of the router itself (updates, Skynet, AdGuardHome); never learned.', flow_local_help:'Destination in your own network.',
+  flow_excluded_range_help:'Matches your exclusions.', flow_router_help:'Traffic of the router itself (updates, Skynet, AdGuardHome); never learned.', flow_local_help:'Destination in your own network.',
   presetPartHint:'Not all domains are enabled (for example added by an update). Tick to exclude everything.',
   defaultValue:'Default', yourValue:'Your value',
   destName:'Name', learnedHow:'How learned', nameUnknown:'unknown',
@@ -1035,6 +1043,16 @@ Object.assign(VPNIPC_I18N.en,{
   helpFixed:'Anything you already route yourself is left alone: destinations and devices from VPN Director (VPN and WAN rules) and the domains and IPs of your other VPN Routing policies. Those rules already decide VPN or WAN. They are re-read every minute.'
 });
 var FLOW_STATE_CLASS={final:'final',waiting:'waiting',candidate:'candidate','fixed-route':'fixed','fixed-device':'fixed','excluded-range':'excluded',router:'router',local:'local',watch:''};
+function flowPortCell(r){
+  if(!r.proto) return td(r.port,'mono');
+  return '<td class="mono" data-sort="'+escapeHtml(r.port)+'">'+escapeHtml(r.proto.toUpperCase()+' '+r.port)+'<br><small>'+escapeHtml(t('source')+' '+r.sport)+'</small></td>';
+}
+function flowRouteCell(r){
+  var vpn=r.route==='vpn', wan=r.route==='wan';
+  var label=vpn?'VPN':wan?'WAN':t('pathUnknown');
+  var detail=r.iface==='shared'?t('pathShared'):r.iface;
+  return '<td data-sort="'+escapeHtml(label)+'"><span class="flowState '+(vpn?'final':wan?'candidate':'')+'">'+escapeHtml(label)+'</span>'+(detail?'<br><small>'+escapeHtml(detail)+'</small>':'')+'</td>';
+}
 function flowStateCell(r){
   var hint=r.hint||'watch', cls=FLOW_STATE_CLASS.hasOwnProperty(hint)?FLOW_STATE_CLASS[hint]:'';
   var key='flow_'+hint.replace(/-/g,'_'), label=VPNIPC_I18N[vpnipcCurrentLanguage]&&VPNIPC_I18N[vpnipcCurrentLanguage][key]?t(key):hint;
@@ -1546,6 +1564,7 @@ window.addEventListener('load', function(){
                         <div id="flowControls">
                           <label><span data-i18n="filterSource">Bronapparaat</span><select id="flowSource" onchange="renderLiveTab()"><option value="" data-i18n="filterAll">Alles</option></select></label>
                           <label><span data-i18n="filterPort">Poort</span><select id="flowPort" onchange="renderLiveTab()"><option value="" data-i18n="filterAll">Alles</option></select></label>
+                          <label><span data-i18n="flowPath">Route</span><select id="flowRoute" onchange="renderLiveTab()"><option value="" data-i18n="filterAll">Alles</option><option value="wan">WAN</option><option value="vpn">VPN</option><option value="unknown" data-i18n="pathUnknown">Onbekend</option></select></label>
                           <label><span data-i18n="filterState">Lijststatus</span><select id="flowState" onchange="renderLiveTab()"><option value="" data-i18n="filterAll">Alles</option><option value="final" data-i18n="filterFinal">Definitieve lijst</option><option value="candidate" data-i18n="filterCandidate">Kandidaat</option><option value="waiting" data-i18n="filterWaiting">Wachtlijst</option><option value="fixed" data-i18n="filterFixed">Vaste route</option><option value="excluded" data-i18n="filterExcluded">Uitgesloten</option><option value="router" data-i18n="filterRouter">Router / lokaal</option><option value="other" data-i18n="filterOther">Overige</option></select></label>
                         </div>
                         <button type="button" class="btn" onclick="clearLiveFilters()" data-i18n="filterClear">Filters wissen</button>

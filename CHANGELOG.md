@@ -1,5 +1,11 @@
 # Wijzigingen
 
+## 2.10.11 — Route per verbinding
+
+- Live verkeer toont per TCP- of UDP-verbinding de geschatte route en interface naast de lijststatus. Filter op WAN, VPN of onbekend.
+- De schatting vergelijkt het NAT-retouradres met lokale IPv4-adressen. Bij een gedeeld VPN-adres blijft de specifieke tunnel onbekend.
+- De 30 grootste verbindingen worden afzonderlijk getoond, inclusief bronpoort. Detectie, VPN Director en routering blijven ongewijzigd.
+
 ## 2.10.10 — VPN Director, amtm en automatisch menuherstel
 
 - Alle apparaten blijven zichtbaar bij de standaardinstelling. De Catcher slaat bij het leren van IP-adressen verkeer over dat onder VPN Director valt. Regels met zowel een bron als een bestemming gelden alleen voor die combinatie. Verkeer van volledig gerouteerde apparaten telt niet meer mee voor de bytedrempel.
