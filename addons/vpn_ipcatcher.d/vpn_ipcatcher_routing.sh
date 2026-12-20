@@ -1,5 +1,5 @@
 #!/bin/sh
-# Version: 2.10.9
+# Version: 2.10.10
 PATH="/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 ADDON="/jffs/addons/vpn_ipcatcher.d"
@@ -432,19 +432,39 @@ firewall_check(){
 }
 route_check(){
   routes="$($IP route show table "$CONNECTION" 2>/dev/null)" || return 1
-  TUNNEL="$(printf '%s\n' "$routes" | awk '$1=="default" || $1=="0.0.0.0/1" || $1=="128.0.0.0/1" {for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | sort -u)"
-  case "$TUNNEL" in ''|*[!A-Za-z0-9_.:-]*) error 'Geen eenduidige actieve VPN-uitgang gevonden.'; return 1 ;; esac
+  # Two /1 routes take precedence over a less specific default. Require both
+  # halves on the same device, or a single unambiguous default.
+  TUNNEL="$(printf '%s\n' "$routes" | awk '
+    $1=="default" || $1=="0.0.0.0/0" || $1=="0.0.0.0/1" || $1=="128.0.0.0/1" {
+      prefix=($1=="0.0.0.0/0" ? "default" : $1)
+      dev=""
+      for(i=2;i<NF;i++) if($i=="dev") {
+        if(dev!="" && dev!=$(i+1)) dev="!"
+        else dev=$(i+1)
+      }
+      if(dev=="" || (prefix in via && via[prefix]!=dev)) dev="!"
+      via[prefix]=dev
+    }
+    END {
+      if("0.0.0.0/1" in via || "128.0.0.0/1" in via) {
+        if(via["0.0.0.0/1"]==via["128.0.0.0/1"]) print via["0.0.0.0/1"]
+      } else print via["default"]
+    }')"
+  case "$TUNNEL" in ''|*[!A-Za-z0-9_.:-]*) error "Geen eenduidige actieve VPN-uitgang in $CONNECTION. Controleer de standaardroute of beide /1-routes."; return 1 ;; esac
   case "$CONNECTION:$TUNNEL" in ovpnc*:tun*|ovpnc*:tap*|wgc*:wgc*) ;; *) error 'De gekozen routingtabel wijst niet naar een herkenbare VPN-tunnel.'; return 1 ;; esac
   link="$($IP link show "$TUNNEL" 2>/dev/null)" || { error 'VPN-interface is niet beschikbaar.'; return 1; }
   printf '%s\n' "$link" | grep -Eq '<([^>]*,)?UP(,|>)' || { error 'VPN-interface staat niet UP.'; return 1; }
 }
-binding_check(){
+monitor_check(){
   [ "$(setting "$GLOBAL" ENABLE)" = 1 ] || { error 'De VPN-routing addon staat uit.'; return 1; }
-  binding_read && rule_check && firewall_check && route_check || return 1
+  binding_read && rule_check && firewall_check || return 1
   $IPSET list "$SET" >/dev/null 2>&1 || { error 'De finale DVR-IPSet ontbreekt.'; return 1; }
   set_check || return 1
   configured_set="$(setting "$CONF" IPSET_NAME)"
   [ "$configured_set" = "$SET" ] || { error 'IP Catcher schrijft naar een andere lijst dan de geselecteerde DVR-policy.'; return 1; }
+}
+binding_check(){
+  monitor_check && route_check || return 1
   printf 'OK: %s -> %s -> %s (mark %s/%s)\n' "$SET" "$CONNECTION" "$TUNNEL" "$MARK" "$MASK"
 }
 list_choices(){
@@ -512,6 +532,7 @@ configure(){
 case "${1:-check}" in
   configure) configure ;;
   check) selection_read && binding_check ;;
+  monitor-check) selection_read && monitor_check ;;
   # Read-only: rule, firewall mark, VPN table route, interface UP, DVR set
   # and the VPN client state. Used before restoring a saved final list.
   ready) selection_read && binding_check >/dev/null && tunnel_usable ;;

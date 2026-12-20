@@ -112,3 +112,10 @@ printf '192.0.2.10 1760000000\n' > "$DIAGNOSTIC_TARGET"
 grep -q 'stream.example.invalid 203.0.113.1' "$DIAGNOSTIC_DNS"
 [ ! -d "$DIAGNOSTIC_DNS_LOCK" ]
 echo 'PASS: DNS worker bounds the producer, writes only parsed metadata and cleans its FIFO/lock'
+
+(
+  ipset_count(){ return 1; }
+  publish_status
+  node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));if(d.final_count!=="?" || d.final_state!=="unavailable")process.exit(1)' "$STATUS_JSON"
+)
+echo 'PASS: unreadable final set is distinguished from zero entries'

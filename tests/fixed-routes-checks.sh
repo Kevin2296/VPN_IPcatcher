@@ -61,7 +61,7 @@ WAIT_SET="${IPSET_NAME}_wait"
 # --- VPN Director parsing ----------------------------------------------------
 printf '%s' '<1>Tv-box>192.168.178.50>>WGC1<0>Uit>192.168.178.51>>OVPN1<1>Nieuws>>203.0.113.0/24>WAN<1>Mix>192.168.178.60>198.51.100.7>OVPN2<1>Alles>192.168.178.70>0.0.0.0/0>WAN<1>Fout>>999.1.1.1>WAN<1>Breed>>10.0.0.0/0>WAN' > "$VPNDIRECTOR_RULES"
 vpndirector_fixed_entries > "$TMP/director"
-expected="$(printf 'src 192.168.178.50\ndst 203.0.113.0/24\ndst 198.51.100.7\nsrc 192.168.178.70')"
+expected="$(printf 'src 192.168.178.50\ndst 203.0.113.0/24\npair 192.168.178.60 198.51.100.7\nsrc 192.168.178.70')"
 [ "$(cat "$TMP/director")" = "$expected" ] || { echo 'VPN Director parse mismatch:'; cat "$TMP/director"; exit 1; }
 echo 'PASS: VPN Director rules: enabled only, device-wide vs destination, WAN included, /0 and invalid rejected'
 
@@ -84,7 +84,18 @@ grep -qx 'wildcard.example' "$CACHE_FIXED_DOMAINS"
 grep -qx 'mijnbank.nl' "$CACHE_FIXED_DOMAINS"
 [ "$(cat "$CACHE_FIXED_SETS" | tr '\n' ' ')" = 'DVR-Streams-v4 DVR-Bank-v4 ' ]
 ip_is_fixed 203.0.113.200
-ip_is_fixed 198.51.100.7
+if ip_is_fixed 198.51.100.7; then echo 'Pair affected all devices'; exit 1; fi
+director_pair_matches 192.168.178.60 198.51.100.7
+if director_pair_matches 192.168.178.61 198.51.100.7; then exit 1; fi
+if director_pair_matches 192.168.178.60 198.51.100.8; then exit 1; fi
+(
+  CACHE_DIR="$TMP/pair-test"
+  mkdir "$CACHE_DIR"
+  echo 'pair 192.168.178.80/29 198.51.100.0/24' > "$CACHE_DIR/fixed_director"
+  director_pair_matches 192.168.178.82 198.51.100.10
+  if director_pair_matches 192.168.178.88 198.51.100.10; then exit 1; fi
+  if director_pair_matches 192.168.178.82 198.51.101.10; then exit 1; fi
+)
 ip_is_fixed 192.0.2.44
 ip_is_fixed 192.0.2.80
 if ip_is_fixed 198.51.100.8; then echo 'Unrelated destination treated as fixed'; exit 1; fi
@@ -194,6 +205,7 @@ PROMOTE_MODE=bytes; MIN_AGE=20; MIN_BYTES=3000000; CANDIDATE_TIMEOUT=600; SOURCE
 promote_candidates
 [ "$(wc -l < "$TMP/ct-calls" | tr -d ' ')" = 1 ] || { echo 'conntrack dumped more than once per cycle'; exit 1; }
 grep -qx 'final 145.53.10.30' "$TMP/promoted"
+if grep -qx 'final 145.53.10.33' "$TMP/promoted"; then echo 'Director bytes caused promotion'; exit 1; fi
 grep -qx 'final 145.53.10.31' "$TMP/promoted"
 [ -z "$(ls "$CACHE_DIR" | grep promote-totals || :)" ] || { echo 'Totals file left behind'; exit 1; }
 echo 'PASS: bytes promotion reads conntrack once per cycle and cleans up'

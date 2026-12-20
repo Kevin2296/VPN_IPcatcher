@@ -18,6 +18,13 @@ sh "$work/register"
 printf '/a\n/b\n/c\n/d\n' > "$registry"
 if sh "$work/register"; then echo 'Full registry overwritten' >&2; exit 1; fi
 [ "$(awk '{n+=NF} END{print n}' "$registry")" = 4 ]
+printf '%s\n' '[Pp][1-8]|[Pp][1-8]e)' >> "$work/jffs/addons/amtm/a_fw/amtm.mod"
+printf '/e\n/f\n/g\n' >> "$registry"
+sh "$work/register"
+[ "$(sed -n '8p' "$registry")" = "$work/jffs/scripts/vpn_ipcatcher.sh" ]
+printf '/a\n/b\n/c\n/d\n/e\n/f\n/g\n/h\n' > "$registry"
+if sh "$work/register"; then echo 'Ninth personal script accepted'; exit 1; fi
+[ "$(wc -l < "$registry")" -eq 8 ]
 rm "$work/jffs/addons/amtm/a_fw/amtm.mod"
 if sh "$work/register"; then echo 'Unsupported amtm accepted' >&2; exit 1; fi
 echo 'PASS: amtm preserves entries, prevents duplicates/full registry, checks support'
