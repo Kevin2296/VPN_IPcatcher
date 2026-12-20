@@ -2448,7 +2448,14 @@ capture_iface(){
 run_engine(){
   load_config || exit 1
   prereq_gate >/dev/null || exit 1
-  [ -x "$ROUTING_HELPER" ] && "$ROUTING_HELPER" prepare || { log "De gekozen VPN is niet klaar. Zet deze aan of kies opnieuw via routing-setup."; exit 1; }
+  [ -x "$ROUTING_HELPER" ] || { log "Routing-helper ontbreekt."; exit 1; }
+  if ! "$ROUTING_HELPER" prepare; then
+    # Keep monitoring only if the existing policy, mark, firewall and set agree.
+    # The worker retries prepare. Final writes still require a fresh routing.ok.
+    rm -f "$ROUTING_STATUS"
+    "$ROUTING_HELPER" monitor-check || { log "VPN-policy of IPSet ongeldig. Controleer routing-check."; exit 1; }
+    log "VPN-uitgang niet klaar. Monitoring actief, definitieve IPs wachten op herstel."
+  fi
 
   mkdir -p "$CACHE_DIR" "$PIDDIR"
   [ -f "$CACHE_DOM2IP" ] || : > "$CACHE_DOM2IP"

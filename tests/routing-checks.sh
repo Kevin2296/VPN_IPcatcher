@@ -17,7 +17,7 @@ printf '%s\n' '-A PREROUTING -m set --match-set DVR-Streams-v4 dst -j MARK --set
 mock_ip(){
   case "$1" in
     rule) cat "$work/rules" ;;
-    route) echo 'default dev tun12' ;;
+    route) printf '%s\n' "${test_routes-default dev tun12}" ;;
     link) echo '12: tun12: <UP> mtu 1500' ;;
   esac
 }
@@ -26,6 +26,24 @@ mock_set(){ [ "$1" != save ] || echo 'create DVR-Streams-v4 hash:ip family inet 
 IP=mock_ip; IPTABLES=mock_firewall; IPSET=mock_set
 POLICY=Streams; CONNECTION=ovpnc2
 binding_check
+(
+  test_routes=''
+  monitor_check
+  if binding_check; then echo 'Missing VPN accepted'; exit 1; fi
+  test_routes='default via 192.0.2.1 dev eth5
+0.0.0.0/1 dev tun12
+128.0.0.0/1 dev tun12'
+  binding_check
+  [ "$TUNNEL" = tun12 ]
+  test_routes='0.0.0.0/1 dev tun12'
+  if binding_check; then echo 'Incomplete VPN split accepted'; exit 1; fi
+  test_routes='0.0.0.0/1 dev tun12
+128.0.0.0/1 dev tun13'
+  if binding_check; then echo 'Ambiguous split accepted'; exit 1; fi
+  test_routes='default dev tun12'
+  binding_check
+  echo 'PASS: monitor during tunnel loss, require a complete VPN path before resuming'
+)
 printf '2000: from all fwmark 0x2000/0xf000 lookup 200\n' > "$work/rules"
 binding_check
 printf '2000: from all fwmark 0x2000/0xf000 lookup ovpnc1\n' > "$work/rules"

@@ -245,6 +245,8 @@ var VPNIPC_I18N={
     routerActionFailed:'De router meldde dat de actie is mislukt.', noConfirmation:'Geen bevestiging ontvangen. Controleer /jffs/scripts/service-event.', externalChanged:'De configuratie is intussen via amtm gewijzigd. Sla lokaal op of kies Opnieuw laden uit configuratie.',
     localDiscarded:'Lokale wijzigingen zijn verworpen; de configuratie wordt opnieuw geladen.', addedConfig:'Toegevoegd aan configuratie: ', removedConfig:'Verwijderd uit configuratie: ', rememberSave:' - vergeet Configuratie opslaan of Opslaan + herstarten niet',
     presetsLoading:'Presetdatabase wordt geladen…', presetLoadFailed:'Presetdatabase kon niet worden geladen: ', streamAckTimeout:'Ontvangst configuratiedeel niet bevestigd:',streamAckError:'Configuratiedeel door router afgewezen:',savedConfigMismatch:'De opgeslagen uitsluitingen wijken af van je selectie. Lokale wijzigingen blijven staan.',noChangesToSave:'Geen gewijzigde instellingen om op te slaan.',jsonFailed:'JSON kon niet worden gelezen. Fout: ',
+    finalUnavailable:'De definitieve IP-lijst kon niet worden uitgelezen. Controleer ipset en de gekozen lijst.',
+    finalRouteBlocked:'VPN-routingcontrole mislukt. Nieuwe IP-adressen wachten op herstel van de VPN-route. Controleer {vpn} via routing-check.',
     auto:'automatisch', age:'leeftijd', immediate:'direct', yes:'ja', no:'nee', candidateValue:'kandidaat', finalValue:'definitief', emptyAllDevices:'leeg = alle apparaten', empty:'leeg',
     cat_dns:'DNS-providers', cat_social:'Sociaal / berichten', cat_cameras:'Beveiligingscamera’s / IoT-cloud', cat_github:'GitHub / ontwikkel-CDN', cat_games:'Games / downloads', cat_updates:'Besturingssysteem- / app-updates', cat_tv:'Smart-tv-telemetrie', cat_streaming:'Streamingdiensten',
     note_dns:'Meestal uitsluiten zodat DNS-resolvers nooit via VPN Director worden geleerd.', note_social:'Voorkomt dat Meta, WhatsApp, Instagram en Snapchat als bijvangst worden geleerd.', note_cameras:'Sluit camera- en IoT-cloudverkeer uit.', note_github:'Voorkomt dat GitHub/CDN-verkeer als stream wordt geleerd.', note_games:'Voorkomt dat grote gamedownloads als stream worden geleerd.', note_updates:'Sluit updates en software-CDN-verkeer uit.', note_tv:'Vermindert achtergrond- en telemetrieverkeer van smart-tv-platformen.', note_streaming:'Alleen inschakelen voor diensten die juist NIET via deze VPN-regel mogen.',
@@ -281,6 +283,8 @@ var VPNIPC_I18N={
     routerActionFailed:'The router reported that the action failed.', noConfirmation:'No confirmation received. Check /jffs/scripts/service-event.', externalChanged:'The configuration was changed through amtm. Save the local version or choose Reload from configuration.',
     localDiscarded:'Local changes were discarded; reloading the configuration.', addedConfig:'Added to configuration: ', removedConfig:'Removed from configuration: ', rememberSave:' - remember to use Save configuration or Save + restart',
     presetsLoading:'Loading preset database…', presetLoadFailed:'Preset database could not be loaded: ', streamAckTimeout:'Router did not acknowledge configuration chunk:',streamAckError:'Router rejected configuration chunk:',savedConfigMismatch:'Saved exclusions differ from your selection. Local changes are retained.',noChangesToSave:'No changed settings to save.',jsonFailed:'JSON could not be read. Error: ',
+    finalUnavailable:'Cannot read the final IP set. Check ipset and the selected list.',
+    finalRouteBlocked:'VPN routing check failed. New IPs must wait for VPN recovery. Check {vpn} using routing-check.',
     auto:'auto', age:'age', immediate:'immediate', yes:'yes', no:'no', candidateValue:'candidate', finalValue:'final', emptyAllDevices:'empty = all devices', empty:'empty',
     cat_dns:'DNS providers', cat_social:'Social / messaging', cat_cameras:'Security cameras / IoT cloud', cat_github:'GitHub / dev CDN', cat_games:'Games / downloads', cat_updates:'OS / app updates', cat_tv:'Smart TV telemetry', cat_streaming:'Streaming services',
     note_dns:'Usually exclude these so DNS resolvers are never learned through VPN Director.', note_social:'Prevents Meta, WhatsApp, Instagram and Snapchat from being learned as collateral traffic.', note_cameras:'Excludes camera and IoT cloud traffic.', note_github:'Prevents GitHub/CDN traffic from being learned as a stream.', note_games:'Prevents large game downloads from being learned as streams.', note_updates:'Excludes updates and software CDN traffic.', note_tv:'Reduces background and telemetry traffic from smart TV platforms.', note_streaming:'Enable only for services that should NOT use this VPN rule.',
@@ -952,7 +956,12 @@ function renderLiveTab(){
   } else if(currentTab==='candidate' || currentTab==='waiting' || currentTab==='final'){
     var dump=parseIpsetDump(txt), meta=dump.meta.length?'<pre>'+escapeHtml(dump.meta.join('\n'))+'</pre>':'';
     var rows=filterLiveRows(dump.rows.map(function(r){if(!r.raw){r.name=destinationName(r.ip);r.origin=describeOrigin(r.source);}return r;})).map(function(r){return r.raw?'<td colspan="6" class="mono">'+escapeHtml(r.raw)+'</td>':td(r.ip,'mono')+nameCell(r.ip)+td(r.timeout,'mono',Number(r.timeout))+td(formatFlowBytes(r.bytes),'mono',Number(r.bytes))+td(r.seen,'mono')+'<td title="'+escapeHtml(r.source)+'">'+escapeHtml(r.origin)+'</td>';});
-    html='<div class="ipsetDump">'+meta+renderTable(['IP',t('destName'),t('timeout'),t('bytes'),t('seen'),t('learnedHow')], rows)+'</div>';
+    if(currentTab==='final' && dataCache.final_state==='route'){
+      meta='<p role="status">'+escapeHtml(t('finalRouteBlocked',{vpn:dataCache.vpn_connection||'VPN'}))+'</p>'+meta;
+    }
+    if(currentTab==='final' && dataCache.final_state==='unavailable'){
+      html='<p role="status">'+escapeHtml(t('finalUnavailable'))+'</p>';
+    } else html='<div class="ipsetDump">'+meta+renderTable(['IP',t('destName'),t('timeout'),t('bytes'),t('seen'),t('learnedHow')], rows)+'</div>';
   } else if(currentTab==='resolved'){
     var rows=filterLiveRows(parseResolved(txt)).map(function(r){return td(r.ip,'mono')+td(r.host);});
     html=renderTable(['IP',t('hostnameDomain')], rows);

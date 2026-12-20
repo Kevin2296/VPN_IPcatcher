@@ -137,11 +137,11 @@ is_running(){ [ -f "$LOCK" ] || return 1; pid="$(cat "$LOCK" 2>/dev/null)"; is_p
 
 ipset_count(){
   setname="$1"
-  [ -n "$IPSET" ] || { echo 0; return; }
+  [ -n "$IPSET" ] || { echo 0; return 1; }
   $IPSET list "$setname" 2>/dev/null | ${AWK:-awk} '
     /^Members:/ {m=1; next}
     m && $1 ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(\/[0-9]+)?$/ {c++}
-    END{print c+0}'
+    END{print c+0; if(!m) exit 1}'
 }
 
 ipset_text(){
@@ -546,9 +546,14 @@ publish_status(){
   if is_running; then engine="running"; engine_pid="$(cat "$LOCK" 2>/dev/null)"; else engine="stopped"; engine_pid="-"; fi
   td_count="0"
   if [ -n "$PSBIN" ]; then td_count="$($PSBIN 2>/dev/null | ${AWK:-awk} '/tcpdump/ && / -A / && / -l / && $0 !~ /awk/ {c++} END{print c+0}')"; fi
-  cand_count="$(ipset_count "$CAND_SET")"
-  wait_count="$(ipset_count "$WAIT_SET")"
-  final_count="$(ipset_count "$IPSET_NAME")"
+  cand_count="$(ipset_count "$CAND_SET")" || cand_count="?"
+  wait_count="$(ipset_count "$WAIT_SET")" || wait_count="?"
+  final_state=ok
+  if [ -f /tmp/vpn_ipcatcher/routing.ok.failure ]; then final_state=route; fi
+  if ! final_count="$(ipset_count "$IPSET_NAME")"; then
+    final_state=unavailable
+    final_count="?"
+  fi
   last_update="$(${DATEBIN:-date} '+%F %T' 2>/dev/null)"
 
   # Build the Status tab from the same snapshot, without a potentially blocking engine call.
@@ -589,7 +594,7 @@ publish_status(){
     else diagnostic_device=''; diagnostic_phase=error; fi
   fi
   case "$diagnostic_output" in *ERROR:*) diagnostic_phase=error ;; esac
-  exclude_net_count="$(ipset_count "$EXCLUDE_NET_SET")"
+  exclude_net_count="$(ipset_count "$EXCLUDE_NET_SET")" || exclude_net_count="?"
   exclude_net_text="$(ipset_text "$EXCLUDE_NET_SET" 160 | json_escape)"
 
   resolved_file="/tmp/vpn_ipcatcher/exclude_ips"
@@ -631,6 +636,7 @@ publish_status(){
   "waiting_count":"$wait_count",
   "waiting_text":"$wait_text",
   "final_count":"$final_count",
+  "final_state":"$final_state",
   "resolved_count":"$resolved_count",
   "exclude_net_count":"$exclude_net_count",
   "exclude_net_set":"$(printf '%s' "$EXCLUDE_NET_SET" | json_escape)",
