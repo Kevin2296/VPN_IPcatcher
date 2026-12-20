@@ -1,6 +1,6 @@
 #!/bin/sh
 # vpn_ipcatcher WebUI helper for Asuswrt-Merlin Addons API
-# Version: 2.10.10
+# Version: 2.10.11
 PATH="/opt/bin:/opt/sbin:/usr/sbin:/usr/bin:/sbin:/bin"
 export PATH
 
@@ -297,14 +297,47 @@ live_flows_text(){
   ipset="$(cfg_get IPSET_NAME)"; [ -z "$ipset" ] && ipset="DVR-StreamsVPNSW-v4"
   cand="${ipset}_cand"; exnet="${ipset}_exclude"; waitset="${ipset}_wait"
   fixdst="${ipset}_fixed"; fixsrc="${ipset}_fixsrc"
-  router_ips=""
-  [ -n "$IPBIN" ] && router_ips="$($IPBIN -4 -o addr show 2>/dev/null | ${AWK:-awk} '{for(i=1;i<=NF;i++) if($i=="inet") {split($(i+1),a,"/"); printf " %s ", a[1]}}')"
-  printf "%-12s %-15s %-15s %-5s %-5s %-5s %s\n" "Bytes" "Source" "Destination" "Port" "Cand" "Final" "Hint"
-  $CT -L 2>/dev/null | ${AWK:-awk} -v ports="$ports" '
-    BEGIN{m=split(ports,p,","); for(i=1;i<=m;i++) portok[p[i]]=1}
-    /^(tcp|udp)/ && /bytes=/ {src=""; dst=""; dport=""; bytes=0; for(i=1;i<=NF;i++){if($i~/^src=/ && src==""){src=$i; sub(/^src=/,"",src)}; if($i~/^dst=/ && dst==""){dst=$i; sub(/^dst=/,"",dst)}; if($i~/^dport=/ && dport==""){dport=$i; sub(/^dport=/,"",dport)}; if($i~/^bytes=/){b=$i; sub(/^bytes=/,"",b); bytes+=b}}; if(src==""||dst==""||dport=="") next; if(dst !~ /^[0-9.]+$/) next; if(!(dport in portok)) next; key=src"|"dst"|"dport; total[key]+=bytes}
-    END{for(k in total){split(k,a,"|"); printf "%012.0f %s %s %s\n", total[k], a[1], a[2], a[3]}}
-  ' | sort -rn | head -30 | while read -r bytes src dst dport; do
+  devices=""; uplinks=""
+  if [ -n "$IPBIN" ]; then
+    devices="$("$IPBIN" -4 -o addr show 2>/dev/null | "${AWK:-awk}" '
+      {dev=$2; sub(/@.*/,"",dev); if(dev !~ /^[A-Za-z0-9_.-]+$/) next
+       for(i=1;i<NF;i++) if($i=="inet"){split($(i+1),a,"/"); printf "%s=%s ", dev,a[1]}}')"
+    uplinks="$("$IPBIN" -4 route show table main 2>/dev/null | "${AWK:-awk}" '
+      $1=="default"{for(i=1;i<NF;i++) if($i=="dev" && $(i+1)~/^(eth|ppp|vlan|usb|wan|wwan)[0-9.]+$/) printf "%s ",$(i+1)}')"
+  fi
+  printf '%s\n' "Bytes Source Destination Port Cand Final Hint Route Proto Sport"
+  # Compare the reply destination with local addresses. Marks and list membership
+  # cannot establish the path of a connection created before a policy change.
+  $CT -L 2>/dev/null | "${AWK:-awk}" -v ports="$ports" -v devices="$devices" -v uplinks="$uplinks" '
+    BEGIN{
+      m=split(ports,p,","); for(i=1;i<=m;i++) portok[p[i]]=1
+      m=split(uplinks,p," "); for(i=1;i<=m;i++) wan[p[i]]=1
+      m=split(devices,p," ")
+      for(i=1;i<=m;i++){
+        split(p[i],pair,"="); dev=pair[1]; addr=pair[2]
+        label=dev~/^((tun|tap)1[1-5]|wgc[1-5])$/?"vpn:" dev:((dev in wan)?"wan:" dev:"unknown")
+        if((addr in path) && path[addr]!=label)
+          label=(label~/^vpn:/ && path[addr]~/^vpn:/)?"vpn:shared":"unknown"
+        path[addr]=label
+      }
+    }
+    /^(tcp|udp) / && /bytes=/ {
+      src=dst=dport=reply=""; sport="-"; bytes=0
+      for(i=1;i<=NF;i++){
+        split($i,v,"=")
+        if(v[1]=="src" && !length(src)) src=v[2]
+        if(v[1]=="dst"){if(!length(dst)) dst=v[2]; else reply=v[2]}
+        if(v[1]=="sport" && sport=="-") sport=v[2]
+        if(v[1]=="dport" && !length(dport)) dport=v[2]
+        if(v[1]=="bytes") bytes+=v[2]
+      }
+      if(src !~ /^[0-9.]+$/ || dst !~ /^[0-9.]+$/ || !(dport in portok)) next
+      route="unknown"
+      if(src in path) route="router"
+      else if($0 !~ /UNREPLIED/ && (reply in path) && !(dst in path)) route=path[reply]
+      printf "%012.0f %s %s %s %s %s %s\n",bytes,src,dst,dport,route,$1,sport
+    }
+  ' | sort -rn | head -30 | while read -r bytes src dst dport route proto sport; do
     candmark=no; finalmark=no; hint=watch
     if [ -n "$IPSET" ]; then
       $IPSET test "$cand" "$dst" >/dev/null 2>&1 && candmark=yes
@@ -327,8 +360,8 @@ live_flows_text(){
       [ "$fixed" = yes ] && hint=fixed-route
       $IPSET test "$fixsrc" "$src" >/dev/null 2>&1 && hint=fixed-device
     fi
-    case "$router_ips" in *" $src "*) hint=router ;; esac
-    printf "%-12s %-15s %-15s %-5s %-5s %-5s %s\n" "$bytes" "$src" "$dst" "$dport" "$candmark" "$finalmark" "$hint"
+    if [ "$route" = router ]; then hint=router; route=unknown; fi
+    printf "%-12s %-15s %-15s %-5s %-5s %-5s %s %s %s %s\n" "$bytes" "$src" "$dst" "$dport" "$candmark" "$finalmark" "$hint" "$route" "$proto" "$sport"
   done
 }
 

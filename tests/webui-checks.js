@@ -46,6 +46,18 @@ console.log('PASS: WebUI JavaScript, NL/EN key parity, waiting-list rendering an
 context.currentTab='flows';
 const flows=context.parseFlows('Bytes Source Destination Port Cand Final Hint\n0004000000 192.0.2.10 203.0.113.1 443 no yes watch\n0001000000 192.0.2.11 203.0.113.2 80 yes no watch\n0002000000 192.0.2.10 203.0.113.3 443 no no excluded-range');
 assert.equal(context.filterLiveRows(flows).length,3);
+assert.equal(flows[0].route,'unknown');
+const paths=context.parseFlows('000000123456 192.0.2.10 203.0.113.1 80 no yes final wan:eth5 tcp 4567\n000000111111 192.0.2.10 203.0.113.1 80 no yes final vpn:shared udp 4568');
+assert.match(context.flowRouteCell(paths[0]),/WAN.*eth5/);
+context.vpnipcCurrentLanguage='nl';
+assert.match(context.flowRouteCell(paths[1]),/VPN.*gedeeld IP/);
+context.vpnipcCurrentLanguage='en';
+assert.match(context.flowRouteCell(paths[1]),/VPN.*shared IP/);
+assert.match(context.flowPortCell(paths[0]),/TCP 80.*4567/);
+element('flowRoute').value='vpn';
+assert.equal(context.filterLiveRows(paths)[0].sport,'4568');
+assert.equal(context.filterLiveRows(paths).length,1);
+element('flowRoute').value='';
 element('flowSource').value='192.0.2.10';
 element('flowPort').value='443';
 element('flowState').value='excluded';
