@@ -1413,11 +1413,12 @@ case "$1" in
     ;;
   mount) mount_webui || exit $?; publish_status || : ;;
   cron) install_cron ;;
-  refresh)
+  # A pre-2.10.10 updater leaves the existing publish cron job in place.
+  refresh|publish)
     ensure_webui >/dev/null 2>&1 || log "Automatic WebUI repair failed ($?)"
     publish_status
     ;;
-  publish|status) publish_status ;;
+  status) publish_status ;;
   action)
     shift
     action="$1"; nonce="cli-$(date +%s 2>/dev/null || echo 0)"
